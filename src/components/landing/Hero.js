@@ -182,7 +182,7 @@ export default function Hero() {
                     Good morning, Teacher
                   </h2>
                   <p className="mt-1 text-xs text-slate-400">
-                    Here&apos; your fee management overview.
+                    Here&apos;s your fee management overview.
                   </p>
                 </div>
 
