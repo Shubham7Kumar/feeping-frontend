@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   Settings,
   Users,
+  Wallet,
   Building2,
   LogOut,
 } from "lucide-react";
@@ -28,6 +29,12 @@ const navigation = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard },
   { label: "Students", href: "/dashboard/students", icon: Users },
   { label: "Invoices", href: "/dashboard/invoices", icon: FileText },
+  {
+    label: "Dues",
+    href: "/dashboard/dues",
+    icon: Wallet,
+    roles: ["owner", "admin"],
+  },
   { label: "Payments", href: "/dashboard/payments", icon: CreditCard },
   { label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
@@ -100,30 +107,32 @@ function DashboardLayoutContent({ children }) {
   const initials = getInitials(ownerName);
 
   function renderNavigation(isMobile = false) {
-    return navigation.map((item) => {
-      const Icon = item.icon;
+    return navigation
+      .filter((item) => !item.roles || item.roles.includes(user?.role))
+      .map((item) => {
+        const Icon = item.icon;
 
-      const isActive =
-        item.href === "/dashboard"
-          ? isOverview
-          : pathname === item.href || pathname.startsWith(`${item.href}/`);
+        const isActive =
+          item.href === "/dashboard"
+            ? isOverview
+            : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
-      return (
-        <Link
-          key={item.href}
-          href={item.href}
-          aria-current={isActive ? "page" : undefined}
-          className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
-            isActive
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
-          } ${isMobile ? "shrink-0" : "w-full"}`}
-        >
-          <Icon size={18} strokeWidth={1.9} />
-          {item.label}
-        </Link>
-      );
-    });
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-current={isActive ? "page" : undefined}
+            className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+              isActive
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            } ${isMobile ? "shrink-0" : "w-full"}`}
+          >
+            <Icon size={18} strokeWidth={1.9} />
+            {item.label}
+          </Link>
+        );
+      });
   }
 
   return (

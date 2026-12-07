@@ -28,7 +28,7 @@ export const metadata = {
   description:
     "Manage students, track coaching fees, generate receipts and simplify fee collection with FeePing.",
     icons: {
-    icon: "/logo_ping.png",
+    icon: "/logo.png",
   },
 };
 

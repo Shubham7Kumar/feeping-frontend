@@ -2,6 +2,7 @@
 // reset() loads existing values into the form.
 // updateStudent() calls PATCH; createStudent() calls POST.
 // onCreated and onUpdated keep parent component responsible for refreshing the list.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -13,9 +14,12 @@ import { createStudent, updateStudent } from "../students.api";
 
 const studentSchema = z.object({
   name: z.string().trim().min(1, "Student name is required.").max(150),
-  admissionNumber: z.string().trim().max(80, "Maximum 80 characters.").optional(),
   parentName: z.string().trim().max(150, "Maximum 150 characters.").optional(),
-  parentWhatsapp: z.string().trim().max(20, "Maximum 20 characters.").optional(),
+  parentWhatsapp: z
+    .string()
+    .trim()
+    .max(20, "Maximum 20 characters.")
+    .optional(),
 });
 
 const inputClass =
@@ -42,26 +46,22 @@ export default function StudentForm({
     resolver: zodResolver(studentSchema),
     defaultValues: {
       name: "",
-      admissionNumber: "",
       parentName: "",
       parentWhatsapp: "",
     },
   });
 
-  // React Hook Form defaultValues do not automatically update
-  // when the selected student changes. reset() populates the form.
+  // Reset form values whenever the selected student changes.
   useEffect(() => {
     if (student) {
       reset({
         name: student.name || "",
-        admissionNumber: student.admission_number || "",
         parentName: student.parent_name || "",
         parentWhatsapp: student.parent_whatsapp || "",
       });
     } else {
       reset({
         name: "",
-        admissionNumber: "",
         parentName: "",
         parentWhatsapp: "",
       });
@@ -110,23 +110,25 @@ export default function StudentForm({
         )}
       </div>
 
-      <div>
-        <label htmlFor="admission-number" className={labelClass}>
-          Admission number
-        </label>
-        <input
-          id="admission-number"
-          {...register("admissionNumber")}
-          placeholder="e.g. STU-001"
-          className={inputClass}
-        />
-        {errors.admissionNumber && (
-          <p className="mt-1 text-xs text-red-600">
-            {errors.admissionNumber.message}
-          </p>
-        )}
-      </div>
+      {isEditMode && (
+        <div>
+          <label htmlFor="admission-number" className={labelClass}>
+            Admission Number
+          </label>
 
+          <input
+            id="admission-number"
+            type="text"
+            value={student?.admission_number || ""}
+            disabled
+            className={`${inputClass} cursor-not-allowed bg-gray-100 text-gray-500`}
+          />
+
+          <p className="mt-1 text-xs text-gray-500">
+            Admission number is system-generated and cannot be changed.
+          </p>
+        </div>
+      )}
       <div>
         <label htmlFor="parent-name" className={labelClass}>
           Parent name
@@ -161,8 +163,18 @@ export default function StudentForm({
         )}
       </div>
 
+      {!isEditMode && (
+        <p className="text-xs text-gray-500">
+          An admission number will be generated automatically when the student
+          is added.
+        </p>
+      )}
+
       {serverError && (
-        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+        <p
+          role="alert"
+          className="rounded-lg bg-red-50 p-3 text-sm text-red-700"
+        >
           {serverError}
         </p>
       )}
@@ -183,8 +195,12 @@ export default function StudentForm({
           className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isSubmitting
-            ? isEditMode ? "Saving..." : "Adding..."
-            : isEditMode ? "Save Changes" : "Add Student"}
+            ? isEditMode
+              ? "Saving..."
+              : "Adding..."
+            : isEditMode
+              ? "Save Changes"
+              : "Add Student"}
         </button>
       </div>
     </form>

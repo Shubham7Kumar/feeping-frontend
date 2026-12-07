@@ -10,9 +10,9 @@
  * 1. Fetch and display invoice details.
  * 2. Display student and financial information.
  * 3. Edit an existing invoice.
- * 4. Cancel an active invoice.
+ * 4. Cancel an active invoice only when no payment exists.
  * 5. Record payments against outstanding invoices.
- * 6. Display payment history and adjustments.
+ * 6. Display payment history and historical adjustments.
  *
  * Architecture:
  * - Next.js Client Component
@@ -51,16 +51,6 @@ import { useAuth } from "@/features/auth/context/auth-context";
    MONEY HELPERS
    ------------------------------------------------------------------ */
 
-/**
- * Convert a decimal money string into paise.
- *
- * Examples:
- * "100"     -> 10000n
- * "100.5"   -> 10050n
- * "100.00"  -> 10000n
- *
- * BigInt avoids floating-point precision errors.
- */
 function toPaise(value) {
   const normalized = String(value ?? "0").trim();
 
@@ -73,13 +63,6 @@ function toPaise(value) {
   return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
 }
 
-/**
- * Format monetary values for display.
- *
- * Note:
- * Number is used only for display formatting here.
- * Financial calculations use BigInt separately.
- */
 function formatCurrency(value) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -89,9 +72,6 @@ function formatCurrency(value) {
   }).format(Number(value || 0));
 }
 
-/**
- * Check whether an invoice still has an outstanding balance.
- */
 function hasOutstandingBalance(value) {
   try {
     return toPaise(value) > 0n;
@@ -104,14 +84,6 @@ function hasOutstandingBalance(value) {
    DATE HELPERS
    ------------------------------------------------------------------ */
 
-/**
- * Format PostgreSQL DATE values.
- *
- * PostgreSQL DATE example: 2026-11-19
- *
- * Parsing date-only values using UTC prevents accidental
- * timezone shifts in the browser.
- */
 function formatDate(value) {
   if (!value) return "—";
 
@@ -128,9 +100,6 @@ function formatDate(value) {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-/**
- * Format timestamp values such as payment.received_at.
- */
 function formatDateTime(value) {
   if (!value) return "—";
 
@@ -151,23 +120,6 @@ function formatDateTime(value) {
    INVOICE STATUS
    ------------------------------------------------------------------ */
 
-/**
- * Determine invoice payment status.
- *
- * cancelled:
- *   Invoice has been cancelled.
- *
- * unpaid:
- *   No effective payment has been received.
- *
- * partially paid:
- *   Effective paid amount is less than invoice amount.
- *
- * paid:
- *   Effective paid amount covers the invoice amount.
- *
- * Backend remains the final authority for financial calculations.
- */
 function getPaymentStatus(invoice) {
   if (invoice.lifecycle_status === "cancelled") {
     return "Cancelled";
@@ -190,9 +142,6 @@ function getPaymentStatus(invoice) {
    REUSABLE UI COMPONENTS
    ------------------------------------------------------------------ */
 
-/**
- * Displays invoice payment status.
- */
 function StatusBadge({ status }) {
   const styles = {
     Paid: "bg-green-50 text-green-700",
@@ -212,9 +161,6 @@ function StatusBadge({ status }) {
   );
 }
 
-/**
- * Displays one financial summary card.
- */
 function SummaryCard({ title, value, description }) {
   return (
     <article className="rounded-xl border bg-card p-4 sm:p-5">
@@ -231,8 +177,11 @@ function SummaryCard({ title, value, description }) {
   );
 }
 
-/**
- * Displays adjustments associated with a payment.
+/*
+ * Read-only historical adjustment display.
+ *
+ * This component does not create, edit, or delete adjustments.
+ * It is retained for compatibility with existing payment records.
  */
 function AdjustmentList({ adjustments = [] }) {
   if (!adjustments.length) {
@@ -245,7 +194,9 @@ function AdjustmentList({ adjustments = [] }) {
 
   return (
     <div className="mt-3 space-y-2 rounded-lg bg-muted/40 p-3">
-      <p className="text-xs font-semibold text-muted-foreground">Adjustments</p>
+      <p className="text-xs font-semibold text-muted-foreground">
+        Historical adjustments
+      </p>
 
       {adjustments.map((adjustment) => (
         <div
@@ -289,32 +240,22 @@ export default function InvoiceDetails({ invoiceId }) {
 
   const [error, setError] = useState("");
 
-  // Controls Edit Invoice modal.
   const [editing, setEditing] = useState(false);
-
-  // Controls Record Payment modal.
   const [recordingPayment, setRecordingPayment] = useState(false);
 
-  // Displays payment success feedback.
   const [paymentNotice, setPaymentNotice] = useState("");
 
   const { status: authStatus } = useAuth();
+
   const refreshControllerRef = useRef(null);
 
   /* -------------------- FETCH INVOICE -------------------- */
-
-  /**
-   * Fetch the latest invoice details.
-   *
-   * AbortController prevents an outdated request from updating
-   * component state after the component is unmounted.
-   */
 
   const fetchInvoice = useCallback(
     async ({ isRefresh = false } = {}) => {
       if (authStatus !== "authenticated") return;
 
-      // Cancel any previous invoice request.
+      // Abort any previous request before starting another.
       refreshControllerRef.current?.abort();
 
       const controller = new AbortController();
@@ -359,7 +300,7 @@ export default function InvoiceDetails({ invoiceId }) {
 
     let active = true;
 
-    // Start after the effect completes to avoid synchronous state updates.
+    // Defer execution to avoid synchronous state updates in the effect.
     Promise.resolve().then(() => {
       if (active) {
         fetchInvoice();
@@ -374,39 +315,23 @@ export default function InvoiceDetails({ invoiceId }) {
 
   /* -------------------- REFRESH INVOICE -------------------- */
 
-  /**
-   * Reload invoice details from the backend.
-   *
-   * Used after:
-   * - Recording a payment
-   * - Manual refresh
-   * - Recovering from a loading error
-   */
-
   function refresh() {
     fetchInvoice({ isRefresh: true });
   }
 
-  useEffect(() => {
-    if (authStatus !== "authenticated") return;
-
-    let active = true;
-
-    Promise.resolve().then(() => {
-      if (active) {
-        fetchInvoice();
-      }
-    });
-
-    return () => {
-      active = false;
-      refreshControllerRef.current?.abort();
-    };
-  }, [fetchInvoice, authStatus]);
-
   /* -------------------- CANCEL INVOICE -------------------- */
 
   async function handleCancel() {
+    /*
+     * Frontend protection:
+     * Never send a cancellation request if payment history exists.
+     *
+     * Backend independently enforces the same business rule.
+     */
+    if (invoice?.lifecycle_status !== "active") return;
+
+    if (invoice?.payments?.length > 0) return;
+
     const confirmed = window.confirm(
       "Are you sure you want to cancel this invoice? This action cannot be undone.",
     );
@@ -417,8 +342,6 @@ export default function InvoiceDetails({ invoiceId }) {
     setError("");
 
     try {
-      // POST /invoices/:id/cancel
-      // Returns the updated invoice in response.data.
       const updatedInvoice = await cancelInvoice(invoiceId);
 
       setInvoice((current) => ({
@@ -434,11 +357,6 @@ export default function InvoiceDetails({ invoiceId }) {
 
   /* -------------------- UPDATE INVOICE -------------------- */
 
-  /**
-   * Called after successful invoice editing.
-   *
-   * PATCH /invoices/:id returns the updated invoice.
-   */
   function handleUpdated(updatedInvoice) {
     setInvoice((current) => ({
       ...current,
@@ -450,19 +368,6 @@ export default function InvoiceDetails({ invoiceId }) {
 
   /* -------------------- RECORD PAYMENT -------------------- */
 
-  /**
-   * Called after the payment API confirms success.
-   *
-   * The payment form returns:
-   * {
-   *   payment,
-   *   alreadyProcessed,
-   *   receiptNotificationQueued
-   * }
-   *
-   * We refresh invoice details instead of manually calculating
-   * paid/outstanding balances on the frontend.
-   */
   function handlePaymentSuccess(result) {
     setRecordingPayment(false);
 
@@ -474,7 +379,7 @@ export default function InvoiceDetails({ invoiceId }) {
           : "Payment recorded successfully.",
     );
 
-    // Backend is the source of truth for financial totals.
+    // Backend remains the source of truth for financial totals.
     refresh();
   }
 
@@ -527,9 +432,14 @@ export default function InvoiceDetails({ invoiceId }) {
 
   const payments = invoice.payments || [];
 
+  const hasPaymentHistory = payments.length > 0;
+
   const canRecordPayment =
     invoice.lifecycle_status === "active" &&
     hasOutstandingBalance(invoice.outstanding_amount);
+
+  const canCancelInvoice =
+    invoice.lifecycle_status === "active" && !hasPaymentHistory;
 
   /* ----------------------------------------------------------------
      UI
@@ -562,10 +472,9 @@ export default function InvoiceDetails({ invoiceId }) {
           </div>
         </div>
 
-        {/* All invoice actions stay in one flex container. */}
-
         <div className="flex flex-wrap items-center gap-2">
           {/* Record Payment */}
+
           {canRecordPayment && (
             <button
               type="button"
@@ -581,6 +490,7 @@ export default function InvoiceDetails({ invoiceId }) {
           )}
 
           {/* Edit Invoice */}
+
           {invoice.lifecycle_status === "active" && (
             <button
               type="button"
@@ -593,6 +503,7 @@ export default function InvoiceDetails({ invoiceId }) {
           )}
 
           {/* Refresh */}
+
           <button
             type="button"
             onClick={refresh}
@@ -604,8 +515,9 @@ export default function InvoiceDetails({ invoiceId }) {
             Refresh
           </button>
 
-          {/* Cancel Invoice */}
-          {invoice.lifecycle_status === "active" && (
+          {/* Cancel Invoice: only active invoices without payments */}
+
+          {canCancelInvoice && (
             <button
               type="button"
               onClick={handleCancel}
@@ -619,6 +531,25 @@ export default function InvoiceDetails({ invoiceId }) {
           )}
         </div>
       </header>
+
+      {/* ============================================================
+          PAYMENT HISTORY CANCELLATION WARNING
+          ============================================================ */}
+
+      {invoice.lifecycle_status === "active" && hasPaymentHistory && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <p className="font-semibold">This invoice cannot be cancelled.</p>
+
+          <p className="mt-1">
+            One or more payments have already been recorded against this
+            invoice. Recorded payments are permanent and cannot be cancelled or
+            adjusted.
+          </p>
+        </div>
+      )}
 
       {/* ============================================================
           EDIT INVOICE MODAL
@@ -652,7 +583,7 @@ export default function InvoiceDetails({ invoiceId }) {
             <InvoiceForm
               mode="edit"
               invoice={invoice}
-              hasPaymentHistory={payments.length > 0}
+              hasPaymentHistory={hasPaymentHistory}
               onCancel={() => setEditing(false)}
               onUpdated={handleUpdated}
             />
@@ -662,10 +593,6 @@ export default function InvoiceDetails({ invoiceId }) {
 
       {/* ============================================================
           RECORD PAYMENT MODAL
-
-          IMPORTANT:
-          This modal must remain outside Payment History.
-          Otherwise, it won't render for invoices with zero payments.
           ============================================================ */}
 
       {recordingPayment && (
@@ -800,7 +727,7 @@ export default function InvoiceDetails({ invoiceId }) {
         <SummaryCard
           title="Total paid"
           value={formatCurrency(invoice.paid_amount)}
-          description="After payment adjustments"
+          description="Recorded payment total"
         />
 
         <SummaryCard
@@ -828,8 +755,6 @@ export default function InvoiceDetails({ invoiceId }) {
           </p>
         </div>
 
-        {/* Empty state */}
-
         {payments.length === 0 ? (
           <div className="p-8 text-center">
             <CreditCard size={28} className="mx-auto text-muted-foreground" />
@@ -841,8 +766,6 @@ export default function InvoiceDetails({ invoiceId }) {
             </p>
           </div>
         ) : (
-          /* Existing payment records */
-
           <div className="divide-y">
             {payments.map((payment) => (
               <article key={payment.id} className="p-4 sm:p-5">
@@ -883,7 +806,7 @@ export default function InvoiceDetails({ invoiceId }) {
                   </div>
                 </div>
 
-                {/* Payment adjustments */}
+                {/* Historical adjustment information */}
 
                 <AdjustmentList adjustments={payment.adjustments} />
               </article>
